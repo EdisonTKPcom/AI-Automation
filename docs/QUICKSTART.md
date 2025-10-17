@@ -1,6 +1,6 @@
 # Quick Start Guide
 
-Get up and running with the AI Automation Platform in under 10 minutes.
+Get up and running with the AI Automation Platform in 5-10 minutes.
 
 ## Prerequisites Check
 
@@ -145,13 +145,13 @@ Configure additional services:
 - Slack (for notifications)
 - Your database (for data sync)
 
-[📖 Environment Configuration Guide](docs/guides/environment-config.md)
+[📖 Environment Configuration Guide](guides/environment-config.md)
 
 ### 3. Deploy to Production
 
 When ready, deploy to a server:
-- [Docker deployment guide](docs/guides/deployment.md#docker-deployment)
-- [DigitalOcean guide](docs/guides/deployment.md#digitalocean-deployment)
+- [Docker deployment guide](guides/deployment.md#docker-deployment)
+- [DigitalOcean guide](guides/deployment.md#digitalocean-deployment)
 
 ## Common Issues & Solutions
 
@@ -203,17 +203,17 @@ sleep 30
 
 Explore the example workflows:
 
-1. **Lead Generation** ([docs](docs/workflows/lead-generation.md))
+1. **Lead Generation** ([docs](workflows/lead-generation.md))
    - Capture leads from forms
    - AI-powered scoring
    - Automatic notifications
 
-2. **Email Automation** ([docs](docs/workflows/email-reply-automation.md))
+2. **Email Automation** ([docs](workflows/email-reply-automation.md))
    - Auto-respond to emails
    - AI categorization
    - Priority alerting
 
-3. **Data Sync** ([docs](docs/workflows/data-sync-automation.md))
+3. **Data Sync** ([docs](workflows/data-sync-automation.md))
    - Sync between systems
    - Data transformation
    - AI enrichment
@@ -233,4 +233,4 @@ docker-compose down -v
 
 **Time to First Workflow: ~5 minutes** ⚡
 
-Need more detailed setup? See the [full installation guide](docs/guides/setup-installation.md).
+Need more detailed setup? See the [full installation guide](guides/setup-installation.md).
