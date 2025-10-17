@@ -1,0 +1,266 @@
+{
+  "name": "Email Reply Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "mailbox": "INBOX",
+        "postProcessAction": "mark_as_read",
+        "options": {
+          "allowUnauthorizedCerts": false
+        }
+      },
+      "id": "email-trigger",
+      "name": "Email Trigger - IMAP",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json[\"subject\"]}}",
+              "operation": "contains",
+              "value2": "support"
+            }
+          ]
+        }
+      },
+      "id": "filter-support-emails",
+      "name": "Filter Support Emails",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "=Analyze this customer support email and categorize it. Also determine the urgency level (low, medium, high, critical).\n\nFrom: {{$json[\"from\"]}}\nSubject: {{$json[\"subject\"]}}\nBody: {{$json[\"text\"]}}\n\nProvide: \n1. Category (technical, billing, general, feature_request)\n2. Urgency level\n3. Key issues mentioned\n4. Sentiment (positive, neutral, negative)"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.5
+        }
+      },
+      "id": "openai-email-analysis",
+      "name": "OpenAI - Email Analysis",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1,
+      "position": [650, 250]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse AI response\nconst aiResponse = $input.first().json.choices[0].message.content;\nconst lines = aiResponse.split('\\n');\n\nlet category = 'general';\nlet urgency = 'medium';\nlet sentiment = 'neutral';\nlet keyIssues = [];\n\nlines.forEach(line => {\n  if (line.toLowerCase().includes('category')) {\n    category = line.split(':')[1]?.trim().toLowerCase() || 'general';\n  }\n  if (line.toLowerCase().includes('urgency')) {\n    urgency = line.split(':')[1]?.trim().toLowerCase() || 'medium';\n  }\n  if (line.toLowerCase().includes('sentiment')) {\n    sentiment = line.split(':')[1]?.trim().toLowerCase() || 'neutral';\n  }\n});\n\nreturn [{\n  json: {\n    ...items[0].json,\n    category,\n    urgency,\n    sentiment,\n    analyzed: true\n  }\n}];"
+      },
+      "id": "parse-analysis",
+      "name": "Parse Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 250]
+    },
+    {
+      "parameters": {
+        "model": "gpt-3.5-turbo",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "=Generate a professional and helpful email reply for this customer support request.\n\nOriginal Email:\nFrom: {{$json[\"from\"]}}\nSubject: {{$json[\"subject\"]}}\nBody: {{$json[\"text\"]}}\n\nContext:\nCategory: {{$json[\"category\"]}}\nUrgency: {{$json[\"urgency\"]}}\nSentiment: {{$json[\"sentiment\"]}}\n\nGenerate a professional reply that:\n1. Acknowledges their concern\n2. Provides helpful information or next steps\n3. Maintains a friendly, professional tone\n4. Matches the urgency level"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.7
+        }
+      },
+      "id": "openai-generate-reply",
+      "name": "OpenAI - Generate Reply",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1,
+      "position": [1050, 250]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "support_tickets",
+        "columns": "email_from, subject, category, urgency, sentiment, status, created_at",
+        "values": "={{$json[\"from\"]}}, ={{$json[\"subject\"]}}, ={{$json[\"category\"]}}, ={{$json[\"urgency\"]}}, ={{$json[\"sentiment\"]}}, 'replied', NOW()"
+      },
+      "id": "save-ticket",
+      "name": "Save Support Ticket",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [1050, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json[\"urgency\"]}}",
+              "operation": "equals",
+              "value2": "critical"
+            }
+          ]
+        }
+      },
+      "id": "check-urgency",
+      "name": "Is Critical?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1250, 250]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{$env[\"EMAIL_SMTP_USER\"]}}",
+        "toEmail": "={{$json[\"from\"]}}",
+        "subject": "=Re: {{$json[\"subject\"]}}",
+        "text": "={{$json[\"reply_text\"]}}\n\n---\nBest regards,\nSupport Team",
+        "options": {}
+      },
+      "id": "send-email-reply",
+      "name": "Send Email Reply",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [1450, 250]
+    },
+    {
+      "parameters": {
+        "url": "={{$env[\"SLACK_WEBHOOK_URL\"]}}",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "text",
+              "value": "=🚨 *CRITICAL SUPPORT TICKET*\\n*From:* {{$json[\"from\"]}}\\n*Subject:* {{$json[\"subject\"]}}\\n*Category:* {{$json[\"category\"]}}\\n*Urgency:* {{$json[\"urgency\"]}}"
+            }
+          ]
+        }
+      },
+      "id": "alert-team",
+      "name": "Alert Team - Critical",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1450, 150]
+    }
+  ],
+  "connections": {
+    "Email Trigger - IMAP": {
+      "main": [
+        [
+          {
+            "node": "Filter Support Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Support Emails": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Email Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Email Analysis": {
+      "main": [
+        [
+          {
+            "node": "Parse Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Analysis": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Generate Reply",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Save Support Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Generate Reply": {
+      "main": [
+        [
+          {
+            "node": "Is Critical?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Critical?": {
+      "main": [
+        [
+          {
+            "node": "Alert Team - Critical",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Email Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1",
+  "id": "email-reply-automation",
+  "meta": {
+    "instanceId": "n8n-ai-automation"
+  },
+  "tags": [
+    {
+      "name": "email"
+    },
+    {
+      "name": "support"
+    },
+    {
+      "name": "ai"
+    },
+    {
+      "name": "openai"
+    }
+  ]
+}

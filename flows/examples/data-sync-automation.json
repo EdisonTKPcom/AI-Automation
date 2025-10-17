@@ -1,0 +1,354 @@
+{
+  "name": "Data Sync Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM source_table WHERE updated_at > NOW() - INTERVAL '6 hours' OR synced_at IS NULL"
+      },
+      "id": "fetch-source-data",
+      "name": "Fetch Source Data",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{$json[\"length\"]}}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "check-data-exists",
+      "name": "Data Exists?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Transform data for target system\nconst items = $input.all();\nconst transformed = [];\n\nfor (const item of items) {\n  const data = item.json;\n  \n  // Apply transformation logic\n  transformed.push({\n    json: {\n      id: data.id,\n      external_id: data.external_id,\n      name: data.name,\n      email: data.email,\n      status: data.status,\n      metadata: {\n        source: 'n8n-sync',\n        synced_at: new Date().toISOString(),\n        original_updated_at: data.updated_at\n      },\n      // Add computed fields\n      full_name: `${data.first_name} ${data.last_name}`,\n      normalized_email: data.email.toLowerCase().trim()\n    }\n  });\n}\n\nreturn transformed;"
+      },
+      "id": "transform-data",
+      "name": "Transform Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 250]
+    },
+    {
+      "parameters": {
+        "model": "gpt-3.5-turbo",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "=Enrich this customer record with insights:\nName: {{$json[\"name\"]}}\nEmail: {{$json[\"email\"]}}\nStatus: {{$json[\"status\"]}}\n\nProvide:\n1. Suggested customer segment\n2. Engagement likelihood (high/medium/low)\n3. Recommended next action"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "id": "openai-data-enrichment",
+      "name": "OpenAI - Data Enrichment",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1,
+      "position": [1050, 250]
+    },
+    {
+      "parameters": {
+        "url": "={{$env[\"TARGET_API_URL\"]}}/api/customers",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "={{$json}}"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 10,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "sync-to-target-api",
+      "name": "Sync to Target API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1250, 250]
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "table": "synced_records",
+        "columns": "record_id, sync_status, synced_at, target_response",
+        "values": "={{$json[\"id\"]}}, 'success', NOW(), ={{$json[\"response\"]}}"
+      },
+      "id": "update-sync-status",
+      "name": "Update Sync Status",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [1450, 250]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "collection": "sync_logs",
+        "fields": "sync_id, timestamp, records_processed, records_synced, records_failed, duration_ms, status",
+        "options": {}
+      },
+      "id": "log-to-mongodb",
+      "name": "Log to MongoDB",
+      "type": "n8n-nodes-base.mongodb",
+      "typeVersion": 1,
+      "position": [1450, 400]
+    },
+    {
+      "parameters": {
+        "operation": "set",
+        "key": "last_sync_timestamp",
+        "value": "={{new Date().toISOString()}}",
+        "options": {
+          "ttl": 86400
+        }
+      },
+      "id": "cache-sync-time",
+      "name": "Cache Sync Time - Redis",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [1650, 250]
+    },
+    {
+      "parameters": {
+        "url": "={{$env[\"WEBHOOK_NOTIFICATION_URL\"]}}",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event",
+              "value": "sync_completed"
+            },
+            {
+              "name": "records_synced",
+              "value": "={{$json[\"count\"]}}"
+            },
+            {
+              "name": "timestamp",
+              "value": "={{new Date().toISOString()}}"
+            }
+          ]
+        }
+      },
+      "id": "webhook-notification",
+      "name": "Webhook Notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1650, 400]
+    },
+    {
+      "parameters": {
+        "operation": "aggregate",
+        "collection": "sync_logs",
+        "query": "[\n  {\n    \"$match\": {\n      \"timestamp\": {\n        \"$gte\": \"{{new Date(Date.now() - 24*60*60*1000).toISOString()}}\"\n      }\n    }\n  },\n  {\n    \"$group\": {\n      \"_id\": null,\n      \"total_records\": {\"$sum\": \"$records_synced\"},\n      \"total_failed\": {\"$sum\": \"$records_failed\"},\n      \"avg_duration\": {\"$avg\": \"$duration_ms\"}\n    }\n  }\n]"
+      },
+      "id": "generate-stats",
+      "name": "Generate Sync Stats",
+      "type": "n8n-nodes-base.mongodb",
+      "typeVersion": 1,
+      "position": [1850, 300]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{$env[\"EMAIL_SMTP_USER\"]}}",
+        "toEmail": "admin@company.com",
+        "subject": "Data Sync Report - {{new Date().toISOString().split('T')[0]}}",
+        "text": "=Data Sync Summary:\n\nRecords Synced: {{$json[\"total_records\"]}}\nRecords Failed: {{$json[\"total_failed\"]}}\nAverage Duration: {{$json[\"avg_duration\"]}}ms\n\nSync completed successfully at {{new Date().toISOString()}}"
+      },
+      "id": "send-report",
+      "name": "Send Daily Report",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [2050, 300]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Source Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Source Data": {
+      "main": [
+        [
+          {
+            "node": "Data Exists?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Data Exists?": {
+      "main": [
+        [
+          {
+            "node": "Transform Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transform Data": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Data Enrichment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Data Enrichment": {
+      "main": [
+        [
+          {
+            "node": "Sync to Target API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sync to Target API": {
+      "main": [
+        [
+          {
+            "node": "Update Sync Status",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log to MongoDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Sync Status": {
+      "main": [
+        [
+          {
+            "node": "Cache Sync Time - Redis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to MongoDB": {
+      "main": [
+        [
+          {
+            "node": "Webhook Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cache Sync Time - Redis": {
+      "main": [
+        [
+          {
+            "node": "Generate Sync Stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Notification": {
+      "main": [
+        [
+          {
+            "node": "Generate Sync Stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Sync Stats": {
+      "main": [
+        [
+          {
+            "node": "Send Daily Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1",
+  "id": "data-sync-automation",
+  "meta": {
+    "instanceId": "n8n-ai-automation"
+  },
+  "tags": [
+    {
+      "name": "data-sync"
+    },
+    {
+      "name": "automation"
+    },
+    {
+      "name": "ai"
+    },
+    {
+      "name": "openai"
+    }
+  ]
+}
